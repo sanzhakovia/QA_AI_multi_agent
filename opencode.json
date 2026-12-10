@@ -1,0 +1,19 @@
+{
+  "mcp": {
+    "servers": {
+      "jira": {
+        "type": "remote",
+        "url": "https://mcp.atlassian.com/v2/mcp"
+      },
+      "testomat": {
+        "type": "local",
+        "command": ["npx", "-y", "@testomatio/mcp"],
+        "environment": {
+          "TESTOMATIO_PROJECT_TOKEN": "{file:.secrets/testomat_token}",
+          "TESTOMATIO_PROJECT_ID": "{file:.secrets/testomat_project_id}",
+          "TESTOMATIO_BASE_URL": "https://app.testomat.io"
+        }
+      }
+    }
+  }
+}
