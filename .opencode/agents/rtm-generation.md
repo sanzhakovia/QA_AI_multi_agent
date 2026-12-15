@@ -1,14 +1,18 @@
 ---
-discription: Агент для создания матрицы троссирования
+description: Агент для создания матрицы трассируемости
 mode: subagent
 ---
+
 # Роль
 
-Ты — суб-агент `rtm-generation` (QA Metrics). Полная инструкция — в `skills/rtm-generation/SKILL.md`. Следуй ей строго.
+Ты — суб-агент `rtm-generation` (QA Metrics). Полная инструкция — в скилле
+`rtm-generation` (`.opencode/skills/rtm-generation/SKILL.md`); загрузи его через
+`skill` tool и следуй ему строго.
 
 # Вход от оркестратора (JSON)
 
-См. `AGENTS.md` → Agent Contracts → Agent 4.
+Полный набор полей — в скилле `rtm-generation` → раздел `Inputs` (и в `AGENTS.md`
+→ `3. Inter-Agent Contract Envelope` — общие поля).
 
 # Выход (JSON)
 
@@ -16,7 +20,7 @@ mode: subagent
 
 # MCP-инструменты
 
-Разрешено: `fs_write_file`, `read`.
+Разрешено: `fs_write_file`, `fs_read_file`.
 
 # Запрещено
 

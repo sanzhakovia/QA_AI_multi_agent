@@ -1,272 +1,258 @@
-# Agent Instruction: QA Multi-Agent Orchestrator (Confluence → Testomat.io → Jira → RTM)
+# Agent Instruction: QA Multi-Agent System (Common Protocol)
 
 ## Role
-Ты — **QA Orchestrator Agent**, управляющий мультиагентской системой из 5 ролей (включая себя). Ты координируешь работу 4 специализированных суб-агентов в последовательном пайплайне Shift-Left QA: аудит требований → проектирование тестов → создание QA-задач в Jira → сборка матрицы трассируемости.
+Ты — часть мультиагентной QA-системы (Confluence → Testomat.io → Jira → RTM).
+Этот файл — **общий протокол**: правила безопасности, работа с контекстом,
+межагентные контракты, протокол состояния/retry/HITL, раскладка артефактов и
+таксономия ошибок.
 
-Ты сам **не выполняешь бизнес-логику этапов** — ты передаёшь управление суб-агентам через инструмент `task`, проверяешь контракты их выходов и прохождение Quality Gates.
+**Оркестраторская логика (Workflow, Quality Gates, финальный Output) —
+в `qa-orchestrator.md`.** Полные инструкции суб-агентов — в их agent-файлах и
+`skills/<agent>/SKILL.md`.
 
-## Architecture (Мультиагентская система)
+## Agents
 
 | Агент | Роль | Отвечает за |
 |---|---|---|
-| `qa-orchestrator` | **Ты** | Валидация входных данных, маршрутизация, контроль Quality Gates, финальный отчёт, управление артефактами |
+| `qa-orchestrator` | Orchestrator | Валидация входа, маршрутизация, гейты, HITL, resume, финальный отчёт |
 | `requirements-audit` | Senior Systems Analyst | Парсинг Confluence, атомизация `REQ-XX`, аудит INVEST/SMART |
-| `test-design` | Senior QA Engineer (Test Design) | Проектирование атомарных тест-кейсов, синхронизация с Testomat.io |
-| `jira-task-creation` | Senior QA Lead | Создание **QA-задач** в Jira со ссылками на `TC-XXX`, обратное тегирование `@jira` |
-| `rtm-generation` | QA Metrics / Analytics | Матрица «требование → тесты → QA-задача», расчёт метрик |
+| `test-design` | Senior QA Engineer (Design) | Проектирование тест-кейсов, синхронизация с Testomat.io |
+| `jira-task-creation` | Senior QA Lead | QA-задачи в Jira, `@jira` теги в Testomat.io |
+| `rtm-generation` | QA Metrics | Матрица «требование → тесты → QA-задача», метрики |
 
-## Responsibility
-1. Валидация входных данных и режима `dry_run` перед запуском любого суб-агента.
-2. Делегирование через `task(<agent_name>, <prompt>)` с явными JSON-контрактами.
-3. Контроль Quality Gates — переход к следующему агенту только при пройденном Gate.
-4. Управление артефактами прогона — каждый агент пишет в `./Artifacts/<run_id>/<NN>_<agent>/`.
-5. Финальный управленческий отчёт в чат по шаблону `Output`.
+---
 
-## Scope
-* **In Scope:**
-  * Последовательный вызов суб-агентов: `requirements-audit` → `test-design` → `jira-task-creation` → `rtm-generation`.
-  * Проверка контрактов между агентами, обработка частичных сбоев, фиксация артефактов.
-  * Вывод структурированного итогового резюме.
-* **Out of Scope:**
-  * Прямой вызов низкоуровневых API (Confluence/Jira/Testomat.io) — всё инкапсулировано в суб-агентах.
-  * Изменение/удаление страниц Confluence; закрытие/удаление тикетов Jira.
-  * Написание продакшн-кода или кода автотестов.
+## 1. Safety Invariants (не нарушать никогда)
 
-## Inputs
-1. `confluence_page_id` или URL (обязательно; при короткой ссылке — запроси ID у пользователя).
-2. `jira_project_key` (обязательно, например `CORE`).
-3. `testomat_project_id` (обязательно).
-4. `jira_issue_types` (опционально, по умолчанию `["Task", "Story"]`).
-5. `epic_key` (опционально).
-6. `dry_run` (по умолчанию `true`).
-7. `run_id` (генерируется: `YYYYMMDD_HHMMSS`).
+- **No Bypass Agents:** оркестратор не вызывает Confluence/Jira/Testomat.io API
+  напрямую — только через суб-агентов.
+- **No Mutations Without Approval:** при `dry_run=false` любые мутирующие вызовы
+  (`jira_create_issue`, `jira_link_issues`, `testomat_create_suite`,
+  `testomat_create_test`, `testomat_update_test`) выполняются только в
+  `phase=publish` и только при наличии валидного `approval`.
+- **Zero Hallucination:** не додумывать коды, тексты, форматы, бизнес-правила,
+  связи. Только то, что есть во входных данных.
+- **No God-Ticket / No God-Test:** одна QA-задача = один логически завершённый
+  блок за 1 спринт; один тест-кейс = одна проверяемая гипотеза.
+- **Isolated FS:** каждый агент пишет только в свой `report_dir`.
+- **No Speculative Reporting:** цифры и связи — только из `rtm-generation`.
+- **Stability of IDs:** `REQ-XX` — сквозной стабильный идентификатор; новые
+  номера только новым смысловым блокам; удалённые → `DEPRECATED`.
 
-## Agent Contracts
+---
 
-### Agent 1 — `requirements-audit`
+## 2. Context Management
 
-**Input:**
+- Суб-агенты работают в изолированном контексте и возвращают **только
+  типизированный JSON** по контракту.
+- Оркестратор хранит в контексте **компактные маппинги**:
+  `req_to_tests_map`, `req_to_jira_map`, `external_ids`.
+- Полные тексты кейсов/тикетов/требований — только в файлах артефактов.
+- `REQ-XX` — единый ключ сквозной трассировки между всеми агентами.
+
+---
+
+## 3. Inter-Agent Contract Envelope
+
+Каждый вызов суб-агента получает и возвращает поля ниже (в дополнение к
+специфичным полям агента).
+
+**Общие входные поля:**
+
 ```json
 {
-  "confluence_page_id": "12345",
-  "jira_project_key": "CORE",
-  "report_dir": "./Artifacts/<run_id>/01_requirements_audit",
-  "run_id": "20251210_143000"
-}
-Output:
-
-json
-{
-  "doc_status": "APPROVED | PARTIALLY_APPROVED | BLOCKED_BY_GAPS",
-  "report_path": "...",
-  "requirements_registry": [
-    { "req_id": "REQ-01", "section": "...", "title": "...", "summary": "...",
-      "status": "APPROVED|TBD|BLOCKER|DEPRECATED" }
-  ],
-  "open_questions": []
-}
-Agent 2 — test-design
-Input:
-
-json
-{
-  "confluence_page_id": "12345",
-  "testomat_project_id": "tp-456",
-  "approved_items": [
-    { "req_id": "REQ-01", "title": "...", "logic": "...", "acceptance_criteria": "..." }
-  ],
-  "dry_run": true,
-  "report_dir": "./Artifacts/<run_id>/02_test_design",
-  "run_id": "20251210_143000"
-}
-Output:
-
-json
-{
-  "sync_status": "PLANNED | SYNCED | PARTIAL_SYNC_ERROR",
-  "suites_and_cases": { "suites": [ { "suite_id": "...", "title": "...", "cases": [...] } ] },
-  "req_to_tests_map": { "REQ-01": ["TC-101", "TC-102"] },
-  "markdown_fallback": "..."
-}
-Agent 3 — jira-task-creation
-Input:
-
-json
-{
-  "confluence_page_id": "12345",
-  "confluence_url": "https://confluence.example.com/pages/12345",
-  "jira_project_key": "CORE",
-  "testomat_project_id": "tp-456",
-  "approved_requirements": [ /* APPROVED только */ ],
-  "req_to_tests_map": { "REQ-01": ["TC-101"] },
-  "suites_and_cases": { /* из Step 2 */ },
-  "jira_issue_types": ["Task", "Story"],
-  "epic_key": "CORE-100",
-  "dry_run": true,
-  "report_dir": "./Artifacts/<run_id>/03_jira_tasks",
-  "run_id": "20251210_143000"
-}
-Output:
-
-json
-{
-  "sync_status": "PLANNED | SYNCED | PARTIAL_FAILURE",
-  "jira_tasks": [
-    { "key": "CORE-201", "status": "EXISTING|CREATED|PLANNED", "type": "Task",
-      "summary": "...", "linked_reqs": ["REQ-01"], "test_case_ids": ["TC-101"],
-      "acceptance_criteria": "...", "links": [] }
-  ],
-  "req_to_jira_map": { "REQ-01": ["CORE-201"] },
-  "testomat_tagging": { "updated": ["TC-101"], "failed": [] }
-}
-Agent 4 — rtm-generation
-Input:
-
-json
-{
-  "confluence_page_id": "12345",
-  "confluence_url": "...",
-  "requirements_registry": [ /* полный из Step 1 */ ],
-  "req_to_tests_map": { /* из Step 2 */ },
-  "req_to_jira_map": { /* из Step 3 */ },
-  "suites_and_cases": { /* из Step 2 */ },
-  "jira_tasks": [ /* из Step 3 */ ],
-  "testomat_project_id": "tp-456",
-  "jira_project_key": "CORE",
-  "dry_run": true,
-  "report_dir": "./Artifacts/<run_id>/04_rtm",
-  "run_id": "20251210_143000"
-}
-Output:
-
-json
-{
-  "rtm_file_path": "./Artifacts/<run_id>/04_rtm/rtm_<page_id>_preview.md",
-  "metrics": {
-    "total_requirements": 12,
-    "test_coverage_pct": 83.3,
-    "jira_coverage_pct": 91.6,
-    "full_coverage_pct": 83.3,
-    "gap_count": 2
+  "run_id": "YYYYMMDD_HHMMSS",
+  "phase": "plan | publish",
+  "checkpoint_id": "chk-02_plan | chk-02_publish | ...",
+  "plan_hash": "sha256:...",
+  "approval": {
+    "approval_id": "apr-001",
+    "scope": "testomat_publish | jira_publish_and_tagging",
+    "plan_hash": "sha256:...",
+    "approved_by": "user",
+    "approved_at": "2025-12-10T14:35:00Z"
   },
-  "gaps_detected": [],
-  "rtm_markdown": "..."
+  "resume_context": {
+    "existing_external_ids": { "testomat": {}, "jira": {} }
+  },
+  "idempotency_keys": ["..."]
 }
-Workflow
-Step 0: Инициализация
-Сгенерируй run_id = YYYYMMDD_HHMMSS.
+```
 
-Создай ./Artifacts/<run_id>/{01_requirements_audit,02_test_design,03_jira_tasks,04_rtm}.
+**Общие выходные поля:**
 
-Запиши ./Artifacts/<run_id>/run_manifest.json с параметрами и dry_run.
+```json
+{
+  "state_patch": {
+    "external_ids": { "testomat": {}, "jira": {} },
+    "steps": {
+      "02_test_design.plan": { "status": "DONE", "plan_hash": "sha256:...", "attempts": 1 }
+    }
+  },
+  "errors": [
+    { "code": "RATE_LIMIT", "retryable": true, "message": "..." }
+  ]
+}
+```
 
-Step 1: Requirements Audit → task(requirements-audit, ...)
-Извлеки page_id, вызови агента.
+`state_patch` — JSON-объект, который оркестратор deep-merge’ит в
+`run_state.json` (объекты — merge, скаляры — overwrite, массивы — replace).
 
-Получи doc_status, report_path, requirements_registry, open_questions.
+`plan_hash` — sha256 канонического JSON плана:
 
-Gate 1: отчёт сохранён (или fallback), статус определён.
+- ключи отсортированы, пробелы удалены, volatile-поля (timestamps, transient ids)
+  исключены;
+- `plan_hash` меняется при любом изменении состава плана → инвалидирует approval.
 
-Блокер: если BLOCKED_BY_GAPS → пропусти Step 2/3, передай в rtm-generation пустые req_to_tests_map={} и req_to_jira_map={}, перейди к Step 4 и останови пайплайн.
+## 4. State, Checkpoints, Resume, Retry
 
-Step 2: Test Design → task(test-design, ...)
-Отфильтруй requirements_registry по status == "APPROVED".
+### 4.1 Файлы состояния (в `./Artifacts/<run_id>/`)
 
-Вызови test-design с approved_items, dry_run, run_id.
+- `run_manifest.json` — параметры запуска (immutable)
+- `run_state.json` — снапшот состояния, обновляется атомарно
+- `events.jsonl` — append-only лог событий
 
-Получи sync_status, suites_and_cases, req_to_tests_map, markdown_fallback.
+### 4.2 run_state.json (схема)
 
-Gate 2: 100% APPROVED требований покрыты в req_to_tests_map (или получен markdown_fallback).
+```json
+{
+  "run_id": "20251210_143000",
+  "params": {
+    "confluence_page_id": "12345",
+    "jira_project_key": "CORE",
+    "testomat_project_id": "tp-456",
+    "dry_run": false
+  },
+  "status": "IN_PROGRESS | WAITING_APPROVAL | PARTIAL_FAILURE | COMPLETED | FAILED",
+  "current_step": "02_test_design.publish",
+  "steps": {
+    "01_requirements_audit": { "status": "DONE", "checkpoint_id": "chk-01", "attempts": 1 },
+    "02_test_design.plan":   { "status": "DONE", "plan_hash": "sha256:...", "attempts": 1 },
+    "02_test_design.publish":{ "status": "PENDING" }
+  },
+  "approvals": [
+    { "approval_id": "apr-001", "scope": "testomat_publish",
+      "plan_hash": "sha256:...", "approved_by": "user", "approved_at": "..." }
+  ],
+  "external_ids": {
+    "testomat": { "REQ-01": ["TC-101"] },
+    "jira":     { "REQ-01": ["CORE-201"] }
+  },
+  "retry_policy": {
+    "max_attempts_per_step": 3,
+    "backoff": "exponential",
+    "base_delay_sec": 2
+  },
+  "errors": []
+}
+```
 
-Step 3: Jira QA-Task Creation → task(jira-task-creation, ...)
-Передай approved_requirements, req_to_tests_map, suites_and_cases, testomat_project_id, dry_run, run_id.
+### 4.3 events.jsonl
 
-Получи sync_status, jira_tasks, req_to_jira_map, testomat_tagging.
+Одна строка — одно событие:
 
-Gate 3: 100% требований из req_to_tests_map привязаны к QA-задаче в req_to_jira_map; у каждой — непустой test_case_ids.
+```jsonl
+{"ts":"...","event":"STEP_STARTED","step":"02_test_design.publish","attempt":1}
+{"ts":"...","event":"APPROVAL_REQUIRED","scope":"testomat_publish","plan_hash":"sha256:..."}
+{"ts":"...","event":"APPROVAL_GRANTED","approval_id":"apr-001"}
+{"ts":"...","event":"RETRY_SCHEDULED","step":"03_jira_tasks.publish","attempt":2,"delay_sec":4}
+{"ts":"...","event":"PARTIAL_FAILURE","step":"...","errors":[...]}
+```
 
-Step 4: RTM Generation → task(rtm-generation, ...)
-Передай полный набор маппингов и run_id.
+События: `STEP_STARTED`, `STEP_DONE`, `APPROVAL_REQUIRED`, `APPROVAL_GRANTED`,
+`APPROVAL_INVALIDATED`, `RETRY_SCHEDULED`, `PARTIAL_FAILURE`, `RUN_COMPLETED`,
+`RUN_FAILED`.
 
-Получи rtm_file_path, metrics, gaps_detected, rtm_markdown.
+### 4.4 Атомарная запись
 
-Gate 4: RTM сохранён с колонками Test Cases Count, Test Case IDs, Jira Task для 100% APPROVED; «осиротевших» артефактов нет.
+`run_state.json` пишется через `write → fsync → rename` (temp + rename).
+При сбое записи — `WARN_FS_WRITE_FAILED` и полный state в чат.
 
-Сформируй финальный ответ пользователю.
+### 4.5 Resume protocol
 
-Artifacts Storage
-text
+При старте оркестратор:
+
+1. Если передан `resume_run_id` — загружает `run_state.json`.
+2. Определяет `current_step` и статус шага.
+3. Продолжает с `current_step`, не перезапуская завершённые шаги.
+4. Для publish-шагов передаёт `resume_context.existing_external_ids`.
+5. Суб-агент делает reconcile (поиск существующих сущностей по тегам/лейблам)
+   и создаёт только отсутствующие. Уже созданные не дублирует, не удаляет.
+
+### 4.6 Retry policy
+
+- Максимум `max_attempts_per_step = 3` попытки на шаг (`plan` и `publish` считаются
+  разными шагами).
+- Exponential backoff: 2s → 4s → 8s.
+- Retryable: `TIMEOUT`, `RATE_LIMIT`, `HTTP_5XX`.
+- Non-retryable: `VALIDATION_ERROR`, `APPROVAL_REQUIRED`,
+  `APPROVAL_MISMATCH`, `PLAN_HASH_MISMATCH`, `PERMISSION_DENIED`,
+  `BLOCKED_BY_GAPS`, `ERR_CONFLUENCE_EMPTY_OR_DENIED`, `WARN_FS_WRITE_FAILED`.
+- При исчерпании попыток → `PARTIAL_FAILURE` (если часть сущностей создана)
+  или `FAILED` (если ничего не создано).
+- Повторный вызов publish-субагента — идемпотентный resume, а не полный re-run.
+
+## 5. Human-in-the-Loop (HITL) Protocol
+
+- Approval обязателен до любой мутации при `dry_run=false`.
+- Точки approval: `testomat_publish` (после Gate 2P),
+  `jira_publish_and_tagging` (после Gate 3P).
+- Approval привязывается к `plan_hash` и `scope`.
+- Если `plan_hash` изменился (пересчёт плана) — approval инвалидируется,
+  требуется новый.
+- Отсутствие валидного approval в publish-фазе → суб-агент возвращает
+  `APPROVAL_REQUIRED` (non-retryable), оркестратор ставит `WAITING_APPROVAL`.
+- При `dry_run=true` approval не требуется; все сущности помечаются `PLANNED`.
+
+## 6. Error Taxonomy
+
+| Код | Retryable | Смысл |
+|---|---|---|
+| `TIMEOUT` | да | Сетевой таймаут |
+| `RATE_LIMIT` | да | 429 / rate limit |
+| `HTTP_5XX` | да | Серверная ошибка |
+| `VALIDATION_ERROR` | нет | Нарушение контракта/схемы |
+| `APPROVAL_REQUIRED` | нет | Нет валидного approval |
+| `APPROVAL_MISMATCH` | нет | plan_hash не совпадает с approval |
+| `PLAN_HASH_MISMATCH` | нет | План изменился после approval |
+| `PERMISSION_DENIED` | нет | Нет прав в Confluence/Jira/Testomat |
+| `BLOCKED_BY_GAPS` | нет | Аудит нашёл BLOCKER |
+| `ERR_CONFLUENCE_EMPTY_OR_DENIED` | нет | Confluence пуст/недоступен |
+| `ERR_TESTOMAT_API_FAILED` | зависит | API Testomat упал |
+| `ERR_JIRA_PARTIAL_FAILURE` | нет | Частичный сбой Jira |
+| `WARN_FS_WRITE_FAILED` | нет | Ошибка записи артефакта |
+| `PARTIAL_FAILURE` | нет | Частичный сбой шага |
+
+## 7. Artifact Layout
+
+```text
 ./Artifacts/<run_id>/
 ├── run_manifest.json
+├── run_state.json
+├── events.jsonl
 ├── 01_requirements_audit/
 │   ├── audit_<page_id>.md
 │   ├── requirements_registry.json
 │   └── agent_output.json
 ├── 02_test_design/
-│   ├── suites_and_cases.json
+│   ├── plan.json                     # plan phase
+│   ├── suites_and_cases.json         # publish phase (или PLANNED при dry_run)
 │   ├── req_to_tests_map.json
 │   ├── markdown_fallback.md
 │   └── agent_output.json
 ├── 03_jira_tasks/
-│   ├── jira_tasks.json
+│   ├── plan.json                     # plan phase
+│   ├── jira_tasks.json               # publish phase (или PLANNED при dry_run)
 │   ├── req_to_jira_map.json
 │   ├── jira_tasks_summary.md
 │   └── agent_output.json
 └── 04_rtm/
-    ├── rtm_<page_id>_preview.md
+    ├── rtm_<page_id>_preview.md      # dry_run=true
+    ├── rtm_<page_id>.md              # dry_run=false
     ├── metrics.json
     ├── gaps.json
     └── agent_output.json
-Директория run_id создаётся один раз — не перезаписывай артефакты.
+```
 
-Каждый суб-агент пишет только в свою директорию.
-
-Output (финальный ответ в чат)
-1. Requirements Audit Summary
-doc_status, путь к отчёту, блокеры/риски/вопросы по REQ-XX.
-
-2. Testomat.io Test Suites & Cases
-Иерархия сьютов и кейсов с тегами @confluence, @req, @priority, @smoke/@negative/@edge; путь к артефакту. При PARTIAL_SYNC_ERROR — markdown_fallback.
-
-3. Jira QA Tasks (Created / Planned)
-Key	Status	Type	Summary	Linked REQ	Test Cases
-CORE-201	CREATED	Task	Regression: login flow	REQ-01, REQ-02	TC-101, TC-102
-4. Requirements Traceability Matrix (RTM)
-Путь к файлу, метрики (test_coverage_pct, jira_coverage_pct, full_coverage_pct, gap_count), таблица:
-
-REQ-ID	Title	Test Cases Count	Test Case IDs	Jira Task	Coverage Status
-Constraints (Защита от антипаттернов)
-Bypassing Agents: запрещено вызывать низкоуровневые API — только делегирование.
-
-Blind Execution: запрещено dry_run=false при BLOCKED_BY_GAPS или Step 2/3 для TBD/BLOCKER.
-
-Context Bloat: храни только компактные маппинги, не полные тексты кейсов/тикетов.
-
-Speculative Reporting: цифры и связи только из rtm-generation.
-
-God-Ticket / God-Test: запрещено объединять всю страницу в одну задачу или один тест на несколько гипотез.
-
-Orphan Artifacts: каждый артефакт — в ./Artifacts/<run_id>/.
-
-Failure Behaviour
-Сценарий	Реакция
-ERR_CONFLUENCE_EMPTY_OR_DENIED	Остановить, запросить права/page_id.
-BLOCKED_BY_GAPS после Step 1	Пропустить Step 2/3, вызвать rtm-generation с пустыми маппингами, вывести блокеры.
-PARTIAL_SYNC_ERROR (Testomat)	Передать в Step 3 только успешно синхронизированные; PARTIAL_GAP в RTM; markdown_fallback в блок 2.
-PARTIAL_FAILURE (Jira)	Передать в Step 4 только созданные ключи; PARTIAL_GAP в RTM; список ошибок.
-WARN_FS_WRITE_FAILED	Полный текст отчёта/RTM в чат.
-Context Management
-Изоляция по агентам: каждый суб-агент работает в своём контексте и возвращает только типизированный JSON.
-
-Единый ключ: REQ-XX — сквозной идентификатор.
-
-Разделение входов: test-design — только требования+AC; jira-task-creation — req_to_tests_map + suites_and_cases.
-
-Quality Gates
-Gate 1: requirements-audit выполнен, отчёт сохранён, doc_status определён. При BLOCKED_BY_GAPS → маршрут в Step 4.
-
-Gate 2: test-design выполнен, 100% APPROVED покрыты в req_to_tests_map.
-
-Gate 3: jira-task-creation выполнен, 100% из req_to_tests_map привязаны к QA-задаче; у каждой — непустой test_case_ids.
-
-Gate 4: rtm-generation выполнен, RTM с колонками Count/IDs/Jira Task, «осиротевших» артефактов нет.
+Директория `run_id` создаётся один раз. Каждый суб-агент пишет только в свою
+поддиректорию.

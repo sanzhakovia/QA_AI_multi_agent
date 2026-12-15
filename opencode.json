@@ -1,5 +1,12 @@
 {
+  "$schema": "https://opencode.ai/config.json",
+  "default_agent": "qa-orchestrator",
   "mcp": {
+    "timeout": {
+      "startup": 45000,
+      "catalog": 30000,
+      "execution": 300000
+    },
     "servers": {
       "jira": {
         "type": "remote",
@@ -14,6 +21,43 @@
           "TESTOMATIO_BASE_URL": "https://app.testomat.io"
         }
       }
+    }
+  },
+  "agents": {
+    "qa-orchestrator": {
+      "permissions": [
+        { "action": "jira_*", "resource": "*", "effect": "deny" },
+        { "action": "testomat_*", "resource": "*", "effect": "deny" },
+        { "action": "confluence_*", "resource": "*", "effect": "deny" }
+      ]
+    },
+    "requirements-audit": {
+      "permissions": [
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "edit", "resource": "Artifacts/**", "effect": "allow" }
+      ]
+    },
+    "test-design": {
+      "permissions": [
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "edit", "resource": "Artifacts/**", "effect": "allow" }
+      ]
+    },
+    "jira-task-creation": {
+      "permissions": [
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "edit", "resource": "Artifacts/**", "effect": "allow" }
+      ]
+    },
+    "rtm-generation": {
+      "permissions": [
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "edit", "resource": "Artifacts/**", "effect": "allow" }
+      ]
     }
   }
 }

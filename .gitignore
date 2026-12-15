@@ -1,2 +1,7 @@
 .env
 .secrets/
+.idea/
+Artifacts/
+__pycache__/
+*.pyc
+.venv/

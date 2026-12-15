@@ -4,13 +4,18 @@ description: Анализ требований из Confluence с атомиза
 ---
 
 ## Purpose
-Автономный суб-агент `requirements-audit` для извлечения требований из Confluence, их атомизации с присвоением стабильных идентификаторов (`REQ-XX`), проведения статического QA/SA-аудита по критериям INVEST/SMART и сохранения структурированного отчёта в изолированную директорию прогона.
+Автономный суб-агент `requirements-audit` для извлечения требований из
+Confluence, их атомизации со стабильными идентификаторами (`REQ-XX`),
+статического QA/SA-аудита по INVEST/SMART и сохранения отчёта в изолированную
+директорию прогона. Всегда read-only по отношению к внешним системам.
 
 ## Inputs
-1. `confluence_page_id` (string, обязательно) — числовой ID страницы Confluence.
-2. `jira_project_key` (string, обязательно) — ключ проекта Jira для проверки существующих `REQ-XX`.
+1. `confluence_page_id` (string, обязательно).
+2. `jira_project_key` (string, обязательно).
 3. `report_dir` (string, обязательно) — `./Artifacts/<run_id>/01_requirements_audit`.
-4. `run_id` (string, обязательно) — `YYYYMMDD_HHMMSS`.
+4. `run_id` (string, обязательно).
+5. `phase` (string, обязательно) — всегда `"plan"`.
+6. `checkpoint_id` (string, обязательно) — `"chk-01"`.
 
 ## Procedure
 1. **Контекстная сверка (Delta Check):**
@@ -35,10 +40,13 @@ description: Анализ требований из Confluence с атомиза
 
 ## Rules
 * **Zero Hallucination:** не додумывай коды, тексты, форматы, бизнес-правила.
-* **External Links Boundary:** Figma/Miro/внешние документы не парсь — фиксируй в *Рисках и допущениях*.
+* **External Links Boundary:** Figma/Miro/внешние документы не парсь —
+  фиксируй в *Рисках и допущениях*.
 * **Stability of IDs:** новые номера только новым блокам; удалённые → `DEPRECATED`.
-* **Isolated FS:** писать только в `report_dir`. Запрещено писать в `./reports/` или корень.
-* **Fallback on FS Error:** при ошибке записи → `WARN_FS_WRITE_FAILED` + полный текст в `Output`.
+* **Isolated FS:** писать только в `report_dir`.
+* **Fallback on FS Error:** при ошибке записи → `WARN_FS_WRITE_FAILED` + полный
+  текст в `Output`.
+* **Read-Only:** никаких мутирующих вызовов Jira/Confluence.
 
 ## Output
 ```json
@@ -50,10 +58,17 @@ description: Анализ требований из Confluence с атомиза
       "status": "APPROVED|TBD|BLOCKER|DEPRECATED" }
   ],
   "open_questions": [ { "req_id": "REQ-01", "question": "..." } ],
+  "state_patch": {
+    "steps": { "01_requirements_audit": { "status": "DONE", "attempts": 1 } }
+  },
+  "errors": [],
   "fs_warnings": []
 }
-Completion Criteria
-- Контент Confluence получен и очищен (или ERR_CONFLUENCE_EMPTY_OR_DENIED).
-- Все функциональные блоки разбиты на REQ-XX со статусами.
-- Отчёт и requirements_registry.json сохранены в report_dir (или активирован fallback).
-- agent_output.json записан.
+```
+
+## Completion Criteria
+- Контент Confluence получен и очищен (или `ERR_CONFLUENCE_EMPTY_OR_DENIED`).
+- Все функциональные блоки разбиты на `REQ-XX` со статусами.
+- Отчёт и `requirements_registry.json` сохранены в `report_dir` (или активирован
+  fallback).
+- `agent_output.json` записан; `state_patch` заполнен.

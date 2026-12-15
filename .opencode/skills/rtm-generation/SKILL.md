@@ -4,21 +4,26 @@ description: Сборка матрицы трассируемости (треб�
 ---
 
 ## Purpose
-Автономный суб-агент `rtm-generation` для валидации связей между требованиями, тест-кейсами и QA-задачами Jira, расчёта метрик покрытия и сохранения RTM в изолированную директорию прогона.
+Автономный суб-агент `rtm-generation` для валидации связей между требованиями,
+тест-кейсами и QA-задачами Jira, расчёта метрик покрытия и сохранения RTM в
+изолированную директорию прогона. Всегда read-only.
 
 ## Inputs
 1. `confluence_page_id` (string, обязательно).
 2. `confluence_url` (string, обязательно).
-3. `requirements_registry` (list[object], обязательно) — полный из Step 1.
-4. `req_to_tests_map` (dict, обязательно) — из Step 2 (может быть пустым при `BLOCKED_BY_GAPS`).
+3. `requirements_registry` (list[object], обязательно).
+4. `req_to_tests_map` (dict, обязательно) — из Step 2 (может быть пустым при
+   `BLOCKED_BY_GAPS`).
 5. `req_to_jira_map` (dict, обязательно) — из Step 3 (может быть пустым).
-6. `suites_and_cases` (object, опционально) — для заголовков TC.
-7. `jira_tasks` (list[object], опционально) — для ссылок.
+6. `suites_and_cases` (object, опционально).
+7. `jira_tasks` (list[object], опционально).
 8. `testomat_project_id` (string, обязательно).
 9. `jira_project_key` (string, обязательно).
 10. `dry_run` (boolean, по умолчанию `true`).
 11. `report_dir` (string, обязательно) — `./Artifacts/<run_id>/04_rtm`.
 12. `run_id` (string, обязательно).
+13. `phase` (string, обязательно) — всегда `"plan"`.
+14. `checkpoint_id` (string, обязательно) — `"chk-04"`.
 
 ## Procedure
 1. **Валидация связей (Orphan Check):**
@@ -26,7 +31,6 @@ description: Сборка матрицы трассируемости (треб�
    * Для каждого `TC-XXX` — существует ли `REQ-XX`.
    * Для каждого `CORE-XXX` — существует ли `REQ-XX`.
    * «Осиротевшие» → в `gaps_detected`.
-
 2. **Классификация покрытия `REQ-XX`:**
 
    | Условие | `Coverage Status` |
@@ -47,7 +51,8 @@ description: Сборка матрицы трассируемости (треб�
    Правила:
    * `Test Cases Count` = `len(req_to_tests_map[req_id])`.
    * `Test Case IDs` — через запятую или `—`.
-   * `Jira Task` — Markdown-ссылка на первый ключ; несколько — через запятую. `—`, если нет.
+   * `Jira Task` — Markdown-ссылка на первый ключ; несколько — через запятую.
+     `—`, если нет.
    * Порядок — по `REQ-ID` (числовой).
 
 4. **Расчёт метрик:**
@@ -58,12 +63,14 @@ description: Сборка матрицы трассируемости (треб�
    * `gap_count` = GAP + PARTIAL_GAP.
 
 5. **Сохранение артефактов:**
-   * `rtm_<page_id>_preview.md` (при `dry_run == true`) или `rtm_<page_id>.md` (при `false`).
+   * `rtm_<page_id>_preview.md` (при `dry_run == true`) или
+     `rtm_<page_id>.md` (при `false`).
    * `metrics.json`, `gaps.json`, `agent_output.json`.
 
 ## Rules
 * **Single Source of Truth:** цифры и связи только из входных маппингов.
-* **Blocked Mode:** если `doc_status == BLOCKED_BY_GAPS` и маппинги пусты — RTM со всеми `REQ-XX` в статусе `BLOCKED` и пометкой `Pipeline halted at Step 1`.
+* **Blocked Mode:** если `doc_status == BLOCKED_BY_GAPS` и маппинги пусты — RTM
+  со всеми `REQ-XX` в статусе `BLOCKED` и пометкой `Pipeline halted at Step 1`.
 * **Isolated FS:** только в `report_dir`.
 * **Fallback on FS Error:** `WARN_FS_WRITE_FAILED` + полный `rtm_markdown` в `Output`.
 
@@ -84,11 +91,19 @@ description: Сборка матрицы трассируемости (треб�
     { "orphan": "TC-999", "reason": "tc_without_req" }
   ],
   "rtm_markdown": "| REQ-ID | Title | Test Cases Count | Test Case IDs | Jira Task | Coverage Status |\n|---|---|---|---|---|---|\n| REQ-01 | ... | 2 | TC-101, TC-102 | [CORE-201](...) | COVERED |",
+  "state_patch": {
+    "steps": { "04_rtm": { "status": "DONE", "attempts": 1 } }
+  },
+  "errors": [],
   "fs_warnings": []
 }
-Completion Criteria
-- Все REQ-XX, TC-XXX, CORE-XXX проверены на «осиротевшие» связи.
-- RTM-таблица содержит колонки Test Cases Count, Test Case IDs, Jira Task, Coverage Status для 100% REQ-XX.
+```
+
+## Completion Criteria
+
+- Все `REQ-XX`, `TC-XXX`, `CORE-XXX` проверены на «осиротевшие» связи.
+- RTM-таблица содержит колонки `Test Cases Count`, `Test Case IDs`, `Jira Task`,
+  `Coverage Status` для 100% `REQ-XX`.
 - Метрики рассчитаны по формулам выше.
-- Файл RTM сохранён с корректным суффиксом (_preview при dry_run == true).
-- metrics.json, gaps.json, agent_output.json записаны в report_dir.
+- Файл RTM сохранён с корректным суффиксом (`_preview` при `dry_run == true`).
+- `metrics.json`, `gaps.json`, `agent_output.json` записаны в `report_dir`.
