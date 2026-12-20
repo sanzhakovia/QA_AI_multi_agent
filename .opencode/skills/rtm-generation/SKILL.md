@@ -24,6 +24,8 @@ description: Сборка матрицы трассируемости (треб�
 12. `run_id` (string, обязательно).
 13. `phase` (string, обязательно) — всегда `"plan"`.
 14. `checkpoint_id` (string, обязательно) — `"chk-04"`.
+15. `doc_status` (string, опционально) — `APPROVED | PARTIALLY_APPROVED | BLOCKED_BY_GAPS`.
+16. `security_findings` (list[object], опционально) — из Step 1.
 
 ## Procedure
 1. **Валидация связей (Orphan Check):**
@@ -35,11 +37,15 @@ description: Сборка матрицы трассируемости (треб�
 
    | Условие | `Coverage Status` |
    |---|---|
-   | `status == BLOCKER` или `TBD` | `BLOCKED` |
+   | `status == BLOCKER` | `BLOCKED` |
+   | `status == TBD` | `EXCLUDED_TBD` |
    | `status == DEPRECATED` | `DEPRECATED` |
    | Есть ≥1 TC и ≥1 Jira QA | `COVERED` |
    | Только TC **или** только Jira | `PARTIAL_GAP` |
    | Нет ни TC, ни Jira | `GAP` |
+
+   В `dry_run=true` плановые идентификаторы `PLANNED-TC-*` и `PLANNED-QA-*`
+   считаются валидными связями TC/Jira (это не GAP).
 
 3. **Формирование RTM-таблицы (обязательный формат):**
 
@@ -56,11 +62,20 @@ description: Сборка матрицы трассируемости (треб�
    * Порядок — по `REQ-ID` (числовой).
 
 4. **Расчёт метрик:**
-   * `total_requirements` — всего, кроме `DEPRECATED`.
-   * `test_coverage_pct` = REQ с ≥1 TC / total × 100.
-   * `jira_coverage_pct` = REQ с ≥1 Jira / total × 100.
+   * `total_requirements` — всего, кроме `DEPRECATED` и `EXCLUDED_TBD`.
+   * `excluded_tbd_count` — число `EXCLUDED_TBD`.
+   * `test_coverage_pct` = REQ с ≥1 TC / total × 100 (в dry-run учитываются
+     `PLANNED-TC-*`).
+   * `jira_coverage_pct` = REQ с ≥1 Jira / total × 100 (в dry-run учитываются
+     `PLANNED-QA-*`).
    * `full_coverage_pct` = COVERED / total × 100.
    * `gap_count` = GAP + PARTIAL_GAP.
+   * `doc_status` — эхо `doc_status` из входа в `metrics.json` (для контроля
+     BLOCKED-режима).
+
+   Security-находки **не** обнуляют покрытие: они идут в `gaps_detected` с
+   `reason: "security_finding"` и в отдельный раздел RTM, но метрики считаются
+   по требованиям.
 
 5. **Сохранение артефактов:**
    * `rtm_<page_id>_preview.md` (при `dry_run == true`) или
@@ -70,7 +85,10 @@ description: Сборка матрицы трассируемости (треб�
 ## Rules
 * **Single Source of Truth:** цифры и связи только из входных маппингов.
 * **Blocked Mode:** если `doc_status == BLOCKED_BY_GAPS` и маппинги пусты — RTM
-  со всеми `REQ-XX` в статусе `BLOCKED` и пометкой `Pipeline halted at Step 1`.
+  со всеми `REQ-XX` в статусе `BLOCKED` и пометкой `Pipeline halted at Step 1`;
+  `full_coverage_pct = 0`, метрики всё равно рассчитаны.
+* **Security Findings:** записать в `gaps_detected` (`reason: "security_finding"`),
+  не менять статусы требований и не обнулять покрытие.
 * **Isolated FS:** только в `report_dir`.
 * **Fallback on FS Error:** `WARN_FS_WRITE_FAILED` + полный `rtm_markdown` в `Output`.
 
@@ -78,12 +96,15 @@ description: Сборка матрицы трассируемости (треб�
 ```json
 {
   "rtm_file_path": "./Artifacts/<run_id>/04_rtm/rtm_<page_id>_preview.md",
+  "doc_status": "APPROVED",
   "metrics": {
     "total_requirements": 12,
+    "excluded_tbd_count": 0,
     "test_coverage_pct": 83.3,
     "jira_coverage_pct": 91.6,
     "full_coverage_pct": 83.3,
-    "gap_count": 2
+    "gap_count": 2,
+    "doc_status": "APPROVED"
   },
   "gaps_detected": [
     { "req_id": "REQ-05", "reason": "no_test_cases" },
@@ -107,3 +128,5 @@ description: Сборка матрицы трассируемости (треб�
 - Метрики рассчитаны по формулам выше.
 - Файл RTM сохранён с корректным суффиксом (`_preview` при `dry_run == true`).
 - `metrics.json`, `gaps.json`, `agent_output.json` записаны в `report_dir`.
+- `doc_status` и `security_findings` учтены; RTM-файл и `metrics.json` содержат
+  `doc_status`.

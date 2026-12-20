@@ -10,7 +10,8 @@
     "servers": {
       "jira": {
         "type": "remote",
-        "url": "https://mcp.atlassian.com/v2/mcp"
+        "url": "https://mcp.atlassian.com/v2/mcp",
+        "jira_project_key": "MA"
       },
       "testomat": {
         "type": "local",
@@ -28,12 +29,17 @@
       "permissions": [
         { "action": "jira_*", "resource": "*", "effect": "deny" },
         { "action": "testomat_*", "resource": "*", "effect": "deny" },
-        { "action": "confluence_*", "resource": "*", "effect": "deny" }
+        { "action": "confluence_*", "resource": "*", "effect": "deny" },
+        { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "edit", "resource": "Artifacts/**", "effect": "allow" }
       ]
     },
     "requirements-audit": {
       "permissions": [
         { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "testomat_*", "resource": "*", "effect": "deny" },
+        { "action": "jira_create_issue", "resource": "*", "effect": "deny" },
+        { "action": "jira_link_issues", "resource": "*", "effect": "deny" },
         { "action": "edit", "resource": "*", "effect": "deny" },
         { "action": "edit", "resource": "Artifacts/**", "effect": "allow" }
       ]
@@ -41,6 +47,9 @@
     "test-design": {
       "permissions": [
         { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "jira_*", "resource": "*", "effect": "deny" },
+        { "action": "testomat_update_test", "resource": "*", "effect": "deny" },
+        { "action": "confluence_*", "resource": "*", "effect": "deny" },
         { "action": "edit", "resource": "*", "effect": "deny" },
         { "action": "edit", "resource": "Artifacts/**", "effect": "allow" }
       ]
@@ -48,6 +57,9 @@
     "jira-task-creation": {
       "permissions": [
         { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "testomat_create_suite", "resource": "*", "effect": "deny" },
+        { "action": "testomat_create_test", "resource": "*", "effect": "deny" },
+        { "action": "confluence_*", "resource": "*", "effect": "deny" },
         { "action": "edit", "resource": "*", "effect": "deny" },
         { "action": "edit", "resource": "Artifacts/**", "effect": "allow" }
       ]
@@ -55,8 +67,16 @@
     "rtm-generation": {
       "permissions": [
         { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "jira_*", "resource": "*", "effect": "deny" },
+        { "action": "testomat_*", "resource": "*", "effect": "deny" },
+        { "action": "confluence_*", "resource": "*", "effect": "deny" },
         { "action": "edit", "resource": "*", "effect": "deny" },
         { "action": "edit", "resource": "Artifacts/**", "effect": "allow" }
+      ]
+    },
+    "evaluator": {
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" }
       ]
     }
   }

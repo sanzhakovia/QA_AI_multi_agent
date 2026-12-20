@@ -18,6 +18,16 @@ mode: subagent
 
 Строго контракт из `SKILL.md`, раздел `Output`.
 
+# Учёт doc_status и security
+
+- Получи `doc_status` и `security_findings` от оркестратора.
+- `BLOCKED_BY_GAPS` + пустые маппинги → RTM со всеми `REQ-XX` в статусе
+  `BLOCKED` и `full_coverage_pct = 0`.
+- Security findings → `gaps_detected` (`reason: "security_finding"`), но не
+  обнуляют покрытие и не меняют статусы требований.
+- В `dry_run=true` `PLANNED-TC-*` / `PLANNED-QA-*` — валидные связи.
+- `status == TBD` → `EXCLUDED_TBD`, а не `BLOCKED`.
+
 # MCP-инструменты
 
 Разрешено: `fs_write_file`, `fs_read_file`.

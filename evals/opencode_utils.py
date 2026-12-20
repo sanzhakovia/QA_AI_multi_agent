@@ -6,6 +6,9 @@ import threading
 from pathlib import Path
 
 
+DEFAULT_TIMEOUT_SEC = 1800
+
+
 def resolve_opencode_cmd() -> str:
     """
     Находит исполняемый файл OpenCode CLI.
@@ -56,24 +59,55 @@ def resolve_opencode_cmd() -> str:
     )
 
 
-def build_opencode_command() -> list[str]:
+def build_opencode_command(agent: str | None = None) -> list[str]:
     """
     Команда запуска OpenCode БЕЗ prompt в аргументах.
-    Prompt передаётся через stdin, чтобы cmd.exe не ломал многострочный текст.
+
+    Prompt передаётся через stdin, чтобы cmd.exe не ломал многострочный текст
+    (на Windows многострочный аргумент обрезается на первом переводе строки).
     """
     cmd = resolve_opencode_cmd()
 
+    args = [cmd, "run", "--format", "json"]
+
+    if agent:
+        args.extend(["--agent", agent])
+
     if os.name == "nt" and cmd.lower().endswith((".cmd", ".bat")):
         comspec = os.environ.get("ComSpec", r"C:\Windows\System32\cmd.exe")
-        return [comspec, "/c", cmd, "run", "--format", "json"]
+        return [comspec, "/c", *args]
 
-    return [cmd, "run", "--format", "json"]
+    return args
+
+
+def _kill_process_tree(process: subprocess.Popen) -> None:
+    """
+    На Windows kill() убивает только cmd.exe, но не дочерний node-процесс.
+    Поэтому используем taskkill /T.
+    """
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        else:
+            process.kill()
+    except Exception:
+        try:
+            process.kill()
+        except Exception:
+            pass
 
 
 def run_opencode(
     prompt: str,
     cwd: Path,
     on_event=None,
+    agent: str | None = None,
+    timeout: int = DEFAULT_TIMEOUT_SEC,
 ) -> tuple[int, list[str], str, str, list[str]]:
     """
     Запускает OpenCode, передавая prompt через stdin.
@@ -87,11 +121,11 @@ def run_opencode(
         error_events
       )
     """
-    args = build_opencode_command()
+    args = build_opencode_command(agent)
 
     print("OpenCode command:")
     print(" ".join(args))
-    print("(prompt передаётся через stdin)")
+    print(f"(prompt передаётся через stdin, timeout={timeout}s)")
     print()
 
     try:
@@ -115,6 +149,16 @@ def run_opencode(
     non_json_lines: list[str] = []
     stderr_chunks: list[str] = []
     error_events: list[str] = []
+
+    timed_out = {"fired": False}
+
+    def _on_timeout() -> None:
+        timed_out["fired"] = True
+        _kill_process_tree(process)
+
+    timer = threading.Timer(timeout, _on_timeout)
+    timer.daemon = True
+    timer.start()
 
     # ---------------------------------------------------------
     # Запись prompt в stdin в отдельном потоке
@@ -200,8 +244,18 @@ def run_opencode(
                     pass
 
     return_code = process.wait()
+    timer.cancel()
     stdin_thread.join(timeout=5)
     stderr_thread.join(timeout=5)
+
+    if timed_out["fired"]:
+        message = f"TIMEOUT after {timeout}s"
+        error_events.append(
+            json.dumps(
+                {"type": "error", "error": {"message": message}},
+                ensure_ascii=False,
+            )
+        )
 
     return (
         return_code,
